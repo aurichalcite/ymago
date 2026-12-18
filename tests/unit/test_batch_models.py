@@ -10,7 +10,13 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from ymago.models import BatchResult, BatchSummary, GenerationJob, GenerationRequest
+from ymago.models import (
+    BatchResult,
+    BatchSummary,
+    GenerationJob,
+    GenerationRequest,
+    GenerationResult,
+)
 
 
 class TestGenerationRequest:
@@ -133,6 +139,26 @@ class TestGenerationRequest:
         assert job.negative_prompt == "no cars"
         assert job.quality == "high"
         assert job.aspect_ratio == "16:9"
+
+    def test_generation_request_video_options_reach_job(self):
+        """Test that video duration and resolution are carried to the job."""
+        request = GenerationRequest(
+            prompt="Waves", media_type="video", duration_seconds=8, resolution="4k"
+        )
+
+        job = request.to_generation_job()
+
+        assert job.duration_seconds == 8
+        assert job.resolution == "4k"
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [{"duration_seconds": 2}, {"duration_seconds": 16}, {"resolution": "8k"}],
+    )
+    def test_generation_request_rejects_unsupported_video_options(self, overrides):
+        """Test that out-of-range video options fail validation."""
+        with pytest.raises(ValidationError):
+            GenerationRequest(prompt="Waves", media_type="video", **overrides)
 
 
 class TestBatchResult:
@@ -345,3 +371,26 @@ class TestBatchSummary:
         # Should be valid ISO format
         datetime.fromisoformat(summary1.start_time.replace("Z", "+00:00"))
         datetime.fromisoformat(summary1.end_time.replace("Z", "+00:00"))
+
+
+class TestGenerationResultLocation:
+    """Test how a result describes where its media was stored."""
+
+    def test_local_result_location_is_the_path(self, tmp_path):
+        result = GenerationResult(
+            local_path=tmp_path / "a.png", job=GenerationJob(prompt="A fox")
+        )
+
+        assert result.location == str((tmp_path / "a.png").resolve())
+
+    def test_cloud_result_location_is_the_url(self):
+        result = GenerationResult(
+            output_url="gs://bucket/a.png", job=GenerationJob(prompt="A fox")
+        )
+
+        assert result.local_path is None
+        assert result.location == "gs://bucket/a.png"
+
+    def test_result_requires_a_location(self):
+        with pytest.raises(ValidationError, match="local_path or output_url"):
+            GenerationResult(job=GenerationJob(prompt="A fox"))

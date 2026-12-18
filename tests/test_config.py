@@ -5,11 +5,11 @@ This module tests the configuration loading, TOML parsing, environment variable
 handling, and Pydantic model validation.
 """
 
+import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
-import tomli
 from pydantic import ValidationError
 
 from ymago.config import Auth, Defaults, Settings, load_config
@@ -51,8 +51,8 @@ class TestDefaultsModel:
     def test_defaults_with_default_values(self):
         """Test Defaults model uses correct default values."""
         defaults = Defaults()
-        assert defaults.image_model == "gemini-2.5-flash-image-preview"
-        assert defaults.video_model == "veo-3.0-generate-001"
+        assert defaults.image_model == "gemini-nano-banana-3"
+        assert defaults.video_model == "gemini-omni-1.2-flash"
         assert defaults.output_path == (Path.cwd() / "generated_media").resolve()
         assert defaults.enable_metadata is True
 
@@ -88,7 +88,7 @@ class TestLoadConfig:
             patch("ymago.config.Path.cwd") as mock_cwd,
             patch("ymago.config.Path.home") as mock_home,
             patch("builtins.open", mock_open()),
-            patch("ymago.config.tomli.load") as mock_tomli_load,
+            patch("ymago.config.tomllib.load") as mock_tomli_load,
             patch("ymago.config.os.getenv") as mock_getenv,
         ):
             # Mock path creation and existence
@@ -105,7 +105,7 @@ class TestLoadConfig:
             config = await load_config()
 
             assert config.auth.google_api_key == "toml_api_key_67890"
-            assert config.defaults.image_model == "gemini-2.5-flash-image-preview"
+            assert config.defaults.image_model == "gemini-nano-banana-3"
             assert str(config.defaults.output_path) == "/home/user/images"
 
     @pytest.mark.asyncio
@@ -115,7 +115,7 @@ class TestLoadConfig:
             patch("ymago.config.Path.cwd") as mock_cwd,
             patch("ymago.config.Path.home") as mock_home,
             patch("builtins.open", mock_open()),
-            patch("ymago.config.tomli.load") as mock_tomli_load,
+            patch("ymago.config.tomllib.load") as mock_tomli_load,
             patch("ymago.config.os.getenv") as mock_getenv,
         ):
             # Mock path creation and existence - only home directory file exists
@@ -140,7 +140,7 @@ class TestLoadConfig:
             patch("ymago.config.Path.cwd") as mock_cwd,
             patch("ymago.config.Path.home") as mock_home,
             patch("builtins.open", mock_open()),
-            patch("ymago.config.tomli.load") as mock_tomli_load,
+            patch("ymago.config.tomllib.load") as mock_tomli_load,
             patch("ymago.config.os.getenv") as mock_getenv,
         ):
             # Mock path creation and existence
@@ -223,7 +223,7 @@ class TestLoadConfig:
             patch("ymago.config.Path.cwd") as mock_cwd,
             patch("ymago.config.Path.home") as mock_home,
             patch("builtins.open", mock_open()),
-            patch("ymago.config.tomli.load") as mock_tomli_load,
+            patch("ymago.config.tomllib.load") as mock_tomli_load,
             patch("ymago.config.os.getenv") as mock_getenv,
         ):
             # Mock path creation and existence
@@ -234,9 +234,9 @@ class TestLoadConfig:
             mock_home_path = MagicMock()
             mock_home_path.exists.return_value = False
             mock_home.return_value.__truediv__.return_value = mock_home_path
-            mock_tomli_load.side_effect = tomli.TOMLDecodeError(
-                msg="Invalid TOML", doc="[invalid", pos=1
-            )
+            # Raise a genuine decode error; its constructor differs across
+            # Python versions.
+            mock_tomli_load.side_effect = lambda _file: tomllib.loads("[invalid")
             mock_getenv.return_value = None
 
             with pytest.raises(ValueError, match="Invalid TOML syntax"):
@@ -251,7 +251,7 @@ class TestLoadConfig:
             patch("ymago.config.Path.cwd") as mock_cwd,
             patch("ymago.config.Path.home") as mock_home,
             patch("builtins.open", mock_open()),
-            patch("ymago.config.tomli.load") as mock_tomli_load,
+            patch("ymago.config.tomllib.load") as mock_tomli_load,
             patch("ymago.config.os.getenv") as mock_getenv,
         ):
             # Mock path creation and existence

@@ -188,6 +188,20 @@ class TestRowDataCleaning:
         with pytest.raises(ValueError, match="Invalid seed value: not_a_number"):
             _clean_row_data(raw_data)
 
+    def test_clean_row_data_video_options(self):
+        """Test that video duration and resolution are parsed and typed."""
+        cleaned = _clean_row_data(
+            {"prompt": "Waves", "duration": "8", "resolution": "1080p"}
+        )
+
+        assert cleaned["duration_seconds"] == 8
+        assert cleaned["resolution"] == "1080p"
+
+    def test_clean_row_data_invalid_duration(self):
+        """Test that a non-numeric duration is rejected."""
+        with pytest.raises(ValueError, match="Invalid duration_seconds value"):
+            _clean_row_data({"prompt": "Waves", "duration_seconds": "long"})
+
 
 class TestValidationErrorFormatting:
     """Test Pydantic validation error formatting."""

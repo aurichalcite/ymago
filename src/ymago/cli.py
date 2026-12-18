@@ -25,6 +25,12 @@ from rich.status import Status
 from rich.table import Table
 
 from .config import load_config
+from .constants import (
+    SUPPORTED_VIDEO_ASPECT_RATIOS,
+    SUPPORTED_VIDEO_RESOLUTIONS,
+    VIDEO_MAX_DURATION_SECONDS,
+    VIDEO_MIN_DURATION_SECONDS,
+)
 from .core.backends import LocalExecutionBackend
 from .core.batch_parser import parse_batch_input
 from .core.generation import process_generation_job
@@ -133,7 +139,7 @@ def generate_image_command(
         typer.Option(
             "--aspect-ratio",
             "-a",
-            help="Aspect ratio for the image (1:1, 16:9, 9:16, 4:3, 3:4)",
+            help="Aspect ratio for the image (e.g. 1:1, 16:9, 9:16, 4:3, 3:4, 21:9)",
         ),
     ] = "1:1",
     negative_prompt: Annotated[
@@ -307,9 +313,31 @@ def generate_video_command(
         typer.Option(
             "--aspect-ratio",
             "-a",
-            help="Aspect ratio for the video (1:1, 16:9, 9:16, 4:3, 3:4)",
+            help="Aspect ratio for the video (16:9 or 9:16)",
         ),
     ] = "16:9",
+    duration: Annotated[
+        Optional[int],
+        typer.Option(
+            "--duration",
+            help=(
+                "Clip length in seconds "
+                f"({VIDEO_MIN_DURATION_SECONDS}-{VIDEO_MAX_DURATION_SECONDS}); "
+                "model default when omitted"
+            ),
+        ),
+    ] = None,
+    resolution: Annotated[
+        Optional[str],
+        typer.Option(
+            "--resolution",
+            "-r",
+            help=(
+                f"Video resolution ({', '.join(SUPPORTED_VIDEO_RESOLUTIONS)}); "
+                "model default when omitted"
+            ),
+        ),
+    ] = None,
     negative_prompt: Annotated[
         Optional[str],
         typer.Option(
@@ -354,14 +382,15 @@ def generate_video_command(
     """
     Generate a video from a text prompt.
 
-    This command generates a video using Google's Veo model and saves it
-    to the configured output directory. It supports advanced features like
+    This command generates a video using Google's Gemini Omni model and saves
+    it to the configured output directory. It supports advanced features like
     negative prompts and image-to-video generation.
 
     Examples:
         ymago video generate "A cat playing in a garden"
         ymago video generate "Ocean waves" --filename "waves" -s 42
         ymago video generate "Dancing" -a 9:16 -n "static"
+        ymago video generate "City at night" --duration 8 --resolution 1080p
         ymago video generate "Animate this image" --from-image "https://.../image.jpg"
     """
 
@@ -379,6 +408,30 @@ def generate_video_command(
                 console.print(
                     "[red]Error: Aspect ratio must be in format 'width:height' "
                     "(e.g., '16:9')[/red]"
+                )
+                sys.exit(1)
+
+            if aspect_ratio and aspect_ratio not in SUPPORTED_VIDEO_ASPECT_RATIOS:
+                console.print(
+                    "[red]Error: Video aspect ratio must be one of "
+                    f"{', '.join(SUPPORTED_VIDEO_ASPECT_RATIOS)}[/red]"
+                )
+                sys.exit(1)
+
+            if duration is not None and not (
+                VIDEO_MIN_DURATION_SECONDS <= duration <= VIDEO_MAX_DURATION_SECONDS
+            ):
+                console.print(
+                    "[red]Error: Duration must be between "
+                    f"{VIDEO_MIN_DURATION_SECONDS} and "
+                    f"{VIDEO_MAX_DURATION_SECONDS} seconds[/red]"
+                )
+                sys.exit(1)
+
+            if resolution and resolution not in SUPPORTED_VIDEO_RESOLUTIONS:
+                console.print(
+                    "[red]Error: Resolution must be one of "
+                    f"{', '.join(SUPPORTED_VIDEO_RESOLUTIONS)}[/red]"
                 )
                 sys.exit(1)
 
@@ -411,6 +464,8 @@ def generate_video_command(
                 output_filename=output_filename,
                 seed=seed,
                 aspect_ratio=aspect_ratio,
+                duration_seconds=duration,
+                resolution=resolution or None,
                 negative_prompt=negative_prompt,
                 from_image=from_image,
                 video_model=model or config.defaults.video_model,
@@ -492,7 +547,7 @@ def _display_success(result: "GenerationResult", verbose: bool = False) -> None:
     """Display success message with result information."""
     # Main success message
     console.print("[green]✓ Image generated successfully![/green]")
-    console.print(f"[blue]Saved to:[/blue] {result.local_path}")
+    console.print(f"[blue]Saved to:[/blue] {result.location}")
 
     if verbose:
         # Detailed information table
@@ -517,7 +572,7 @@ def _display_video_success(result: "GenerationResult", verbose: bool = False) ->
     """Display success message for video generation with result information."""
     # Main success message
     console.print("[green]✓ Video generated successfully![/green]")
-    console.print(f"[blue]Saved to:[/blue] {result.local_path}")
+    console.print(f"[blue]Saved to:[/blue] {result.location}")
 
     if verbose:
         # Detailed information table

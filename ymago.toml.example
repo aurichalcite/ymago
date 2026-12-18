@@ -17,10 +17,16 @@ google_api_key = "your-google-api-key-here"
 
 [defaults]
 # Default AI model for image generation
-# Available models:
-# - "gemini-2.5-flash-image-preview" (recommended, fast and high quality)
-# - Other Gemini models as they become available
-image_model = "gemini-2.5-flash-image-preview"
+# Available models (served by the Gen AI Interactions API):
+# - "gemini-nano-banana-3" (recommended, latest Nano Banana)
+# - "gemini-nano-banana-2.1"
+# - "gemini-3-pro-image" (Nano Banana Pro)
+# - "gemini-3.1-flash-lite-image" (Nano Banana 2 Lite, fastest)
+image_model = "gemini-nano-banana-3"
+
+# Default AI model for video generation
+# Veo models were retired from the Gemini Developer API; Gemini Omni replaces them.
+video_model = "gemini-omni-1.2-flash"
 
 # Default output directory for generated images
 # Can be an absolute path or relative to current directory
@@ -52,12 +58,12 @@ output_path = "./generated_images"
 # In your shell or .bashrc/.zshrc:
 # export GOOGLE_API_KEY="your-actual-api-key"
 # export YMAGO_OUTPUT_PATH="/path/to/your/images"
-# export YMAGO_IMAGE_MODEL="gemini-2.5-flash-image-preview"
+# export YMAGO_IMAGE_MODEL="gemini-nano-banana-3"
 #
 # In a .env file (if using with other tools):
 # GOOGLE_API_KEY=your-actual-api-key
 # YMAGO_OUTPUT_PATH=./my_images
-# YMAGO_IMAGE_MODEL=gemini-2.5-flash-image-preview
+# YMAGO_IMAGE_MODEL=gemini-nano-banana-3
 
 # Usage Examples:
 #

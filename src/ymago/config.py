@@ -6,13 +6,13 @@ with support for TOML files and environment variable overrides.
 """
 
 import os
+import tomllib
 from pathlib import Path
 from typing import Any, Optional
 
-import tomli
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# Import cloud storage backends to register them
+from .constants import DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL
 
 
 class Auth(BaseModel):
@@ -107,12 +107,12 @@ class Defaults(BaseModel):
     """Default configuration values for media generation."""
 
     image_model: str = Field(
-        default="gemini-2.5-flash-image-preview",
+        default=DEFAULT_IMAGE_MODEL,
         description="Default AI model for image generation",
     )
 
     video_model: str = Field(
-        default="veo-3.0-generate-001",
+        default=DEFAULT_VIDEO_MODEL,
         description="Default AI model for video generation",
     )
 
@@ -160,7 +160,7 @@ async def load_config() -> Settings:
         FileNotFoundError: If no configuration file is found and required env
             vars are missing
         ValueError: If configuration validation fails
-        tomli.TOMLDecodeError: If TOML file is malformed
+        tomllib.TOMLDecodeError: If TOML file is malformed
     """
     config_data = {}
     config_file_found = False
@@ -172,11 +172,11 @@ async def load_config() -> Settings:
         if config_path.exists():
             try:
                 with open(config_path, "rb") as f:
-                    file_config = tomli.load(f)
+                    file_config = tomllib.load(f)
                     config_data.update(file_config)
                     config_file_found = True
                     break
-            except tomli.TOMLDecodeError as e:
+            except tomllib.TOMLDecodeError as e:
                 raise ValueError(f"Invalid TOML syntax in {config_path}: {e}") from e
             except Exception as e:
                 raise ValueError(f"Error reading config file {config_path}: {e}") from e

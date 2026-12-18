@@ -1,18 +1,19 @@
 """
 AI service integration for ymago package.
 
-This module provides integration with Google's Generative AI service for image
-generation, including resilient API calls with retry logic and comprehensive
-error handling.
+This module integrates with Google's Gen AI SDK through the Interactions API,
+which serves both the Nano Banana image models and the Gemini Omni video
+models. It provides resilient calls with retry logic and maps SDK failures onto
+a small exception hierarchy.
 """
 
-import asyncio
+import base64
+import binascii
 import logging
-import time
 from typing import Any, Optional
 
 import google.genai as genai
-from google.genai import types
+from google.genai.interactions import Interaction
 from tenacity import (
     before_sleep_log,
     retry,
@@ -24,15 +25,32 @@ from tenacity import (
 from .constants import (
     DEFAULT_IMAGE_MODEL,
     DEFAULT_VIDEO_MODEL,
+    IMAGE_SIZE_BY_QUALITY,
     MAX_RETRY_ATTEMPTS,
     RETRY_MAX_WAIT,
     RETRY_MULTIPLIER,
+    VIDEO_MAX_DURATION_SECONDS,
     VIDEO_MAX_WAIT_TIME,
-    VIDEO_POLL_INTERVAL,
+    VIDEO_MIN_DURATION_SECONDS,
 )
 
 # Configure logging for this module
 logger = logging.getLogger(__name__)
+
+# Interaction statuses that mean no further output will arrive
+_UNSUCCESSFUL_STATUSES = frozenset(
+    {"failed", "cancelled", "incomplete", "budget_exceeded"}
+)
+
+# HTTP statuses worth retrying besides 429 and the 5xx range
+_TRANSIENT_STATUS_CODES = frozenset({408})
+
+_IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
 
 
 class APIError(Exception):
@@ -54,14 +72,32 @@ class InvalidResponseError(APIError):
 
 
 class NetworkError(APIError):
-    """Raised for network-related errors."""
+    """Raised for network-related and other transient errors."""
 
     pass
+
+
+def _http_status(exc: Exception) -> Optional[int]:
+    """
+    Extract the HTTP status code from an SDK exception, if it carries one.
+
+    The Interactions API errors expose ``status_code`` while the rest of the
+    SDK exposes ``code``; neither hierarchy shares a public base class, so the
+    attribute is read structurally.
+    """
+    for attribute in ("status_code", "code"):
+        value = getattr(exc, attribute, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
 
 
 def _classify_exception(exc: Exception) -> Exception:
     """
     Classify exceptions into appropriate error types for better handling.
+
+    The HTTP status code is authoritative when present. Message keywords are
+    only a fallback for exceptions that carry no status.
 
     Args:
         exc: The original exception
@@ -69,6 +105,20 @@ def _classify_exception(exc: Exception) -> Exception:
     Returns:
         Exception: Classified exception
     """
+    if isinstance(exc, APIError):
+        return exc
+
+    status = _http_status(exc)
+    if status is not None:
+        if status == 429:
+            return QuotaExceededError(f"API quota exceeded: {exc}")
+        if status >= 500 or status in _TRANSIENT_STATUS_CODES:
+            return NetworkError(f"Transient API error (HTTP {status}): {exc}")
+        return APIError(f"API error (HTTP {status}): {exc}")
+
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return NetworkError(f"Network error: {exc or type(exc).__name__}")
+
     exc_str = str(exc).lower()
 
     # Check for quota/rate limit errors
@@ -88,6 +138,150 @@ def _classify_exception(exc: Exception) -> Exception:
     return APIError(f"API error: {exc}")
 
 
+def _detect_image_mime_type(data: bytes) -> str:
+    """
+    Detect the MIME type of image bytes from their file signature.
+
+    Args:
+        data: Raw image bytes
+
+    Returns:
+        str: Detected MIME type, falling back to ``image/png``
+    """
+    for signature, mime_type in _IMAGE_SIGNATURES:
+        if data.startswith(signature):
+            return mime_type
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+def _validate_request(prompt: str, api_key: str) -> None:
+    """Reject requests that can never succeed before calling the API."""
+    if not prompt.strip():
+        raise ValueError("Prompt cannot be empty")
+
+    if not api_key.strip():
+        raise ValueError("API key cannot be empty")
+
+
+def _build_input(
+    prompt: str,
+    negative_prompt: Optional[str],
+    source_image: Optional[bytes],
+) -> str | list[dict[str, str]]:
+    """
+    Build the interaction input from a prompt and an optional source image.
+
+    The models take no dedicated negative-prompt parameter, so the guidance is
+    folded into the prompt text.
+    """
+    text = prompt.strip()
+    if negative_prompt and negative_prompt.strip():
+        text += f" (avoid: {negative_prompt.strip()})"
+
+    if not source_image:
+        return text
+
+    return [
+        {"type": "text", "text": text},
+        {
+            "type": "image",
+            "data": base64.b64encode(source_image).decode("ascii"),
+            "mime_type": _detect_image_mime_type(source_image),
+        },
+    ]
+
+
+async def _create_interaction(api_key: str, **request: Any) -> Interaction:
+    """
+    Run a single non-streaming interaction and return it.
+
+    A client is created per call and always closed, so no connection outlives
+    the request.
+    """
+    client = genai.Client(api_key=api_key)
+    try:
+        interaction = await client.aio.interactions.create(**request)
+    finally:
+        await client.aio.aclose()
+
+    if not isinstance(interaction, Interaction):
+        raise InvalidResponseError(
+            f"Unexpected API response of type {type(interaction).__name__}"
+        )
+    return interaction
+
+
+def _describe_errors(interaction: Interaction) -> str:
+    """Summarise the errors reported on an interaction."""
+    messages = [
+        ": ".join(part for part in (error.code, error.message) if part)
+        for error in interaction.errors or []
+    ]
+    return "; ".join(message for message in messages if message)
+
+
+def _extract_media(interaction: Interaction, media_type: str) -> bytes:
+    """
+    Extract the generated image or video bytes from a finished interaction.
+
+    Args:
+        interaction: The interaction returned by the API
+        media_type: Either ``"image"`` or ``"video"``
+
+    Returns:
+        bytes: Decoded media data
+
+    Raises:
+        APIError: If the interaction did not complete successfully
+        InvalidResponseError: If the interaction holds no usable media
+    """
+    if interaction.status in _UNSUCCESSFUL_STATUSES:
+        details = _describe_errors(interaction) or "no details provided"
+        raise APIError(
+            f"Generation ended with status '{interaction.status}': {details}"
+        )
+
+    content = (
+        interaction.output_video if media_type == "video" else interaction.output_image
+    )
+    encoded = content.data if content is not None else None
+    if not encoded:
+        # A text-only answer is usually the model explaining a refusal.
+        explanation = (interaction.output_text or "").strip()
+        suffix = f" (model said: {explanation[:200]})" if explanation else ""
+        raise InvalidResponseError(
+            f"No {media_type} data found in API response{suffix}"
+        )
+
+    try:
+        media_bytes = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise InvalidResponseError(
+            f"Failed to decode base64 {media_type} data: {e}"
+        ) from e
+
+    if not media_bytes:
+        raise InvalidResponseError(f"{media_type.capitalize()} data is empty")
+
+    return media_bytes
+
+
+def _resolve_image_size(
+    quality: Optional[str], image_size: Optional[str]
+) -> Optional[str]:
+    """Pick the output size: an explicit size wins over the quality preset."""
+    if image_size:
+        return image_size
+    if quality is None:
+        return None
+    if quality not in IMAGE_SIZE_BY_QUALITY:
+        supported = ", ".join(IMAGE_SIZE_BY_QUALITY)
+        raise ValueError(f"Unsupported quality '{quality}'. Supported: {supported}")
+    return IMAGE_SIZE_BY_QUALITY[quality]
+
+
 @retry(
     wait=wait_random_exponential(multiplier=RETRY_MULTIPLIER, max=RETRY_MAX_WAIT),
     stop=stop_after_attempt(MAX_RETRY_ATTEMPTS),
@@ -101,132 +295,72 @@ async def generate_image(
     model: str = DEFAULT_IMAGE_MODEL,
     negative_prompt: Optional[str] = None,
     source_image: Optional[bytes] = None,
-    **params: Any,
+    *,
+    seed: Optional[int] = None,
+    quality: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
+    image_size: Optional[str] = None,
 ) -> bytes:
     """
-    Generate an image from a text prompt using Google's Generative AI.
+    Generate an image from a text prompt using a Nano Banana image model.
 
     This function includes comprehensive retry logic with exponential backoff
-    for handling rate limits and transient network issues.
+    for handling rate limits and transient failures.
 
     Args:
         prompt: Text prompt for image generation
-        api_key: Google Generative AI API key
+        api_key: Google Gen AI API key
         model: AI model to use for generation
         negative_prompt: Text describing what not to include
-        source_image: Optional source image bytes for image-to-image
-        **params: Additional parameters for image generation
+        source_image: Optional source image bytes for image editing
+        seed: Seed for reproducible generation
+        quality: Quality preset (draft, standard, high). ``high`` requests a
+            4K image; the other presets use the model's default size.
+        aspect_ratio: Aspect ratio of the image, e.g. ``16:9``
+        image_size: Explicit output size (e.g. ``2K``, ``4K``, ``8K``),
+            overriding the quality preset
 
     Returns:
-        bytes: Generated image data
+        bytes: Generated PNG image data
 
     Raises:
         QuotaExceededError: When API quota is exceeded
         InvalidResponseError: When API returns invalid response
-        NetworkError: For network-related issues
+        NetworkError: For network-related and transient server issues
         APIError: For other API errors
         ValueError: For invalid parameters
     """
-    if not prompt.strip():
-        raise ValueError("Prompt cannot be empty")
+    _validate_request(prompt, api_key)
 
-    if not api_key.strip():
-        raise ValueError("API key cannot be empty")
+    # ymago stores images as PNG, so ask for that encoding explicitly.
+    response_format: dict[str, str] = {"type": "image", "mime_type": "image/png"}
+    if aspect_ratio:
+        response_format["aspect_ratio"] = aspect_ratio
+    resolved_size = _resolve_image_size(quality, image_size)
+    if resolved_size:
+        response_format["image_size"] = resolved_size
+
+    request: dict[str, Any] = {
+        "model": model,
+        "input": _build_input(prompt, negative_prompt, source_image),
+        "response_format": response_format,
+    }
+    if seed is not None:
+        request["generation_config"] = {"seed": seed}
+
+    # Log the generation attempt (without sensitive data)
+    logger.info(f"Generating image with model {model}, prompt length: {len(prompt)}")
 
     try:
-        # Configure the client with the API key
-        client = genai.Client(api_key=api_key)
-
-        # Log the generation attempt (without sensitive data)
-        logger.info(
-            f"Generating image with model {model}, prompt length: {len(prompt)}"
-        )
-
-        # Prepare the prompt, potentially including negative prompt
-        full_prompt = prompt.strip()
-        if negative_prompt:
-            # For image generation, we can append negative prompt guidance
-            full_prompt += f" (avoid: {negative_prompt.strip()})"
-
-        # Prepare contents for the API call
-        contents: list[Any] = [full_prompt]
-
-        # Add source image if provided (for image-to-image generation)
-        if source_image:
-            image_obj = types.Image(image_bytes=source_image, mime_type="image/png")
-            contents.append(image_obj)
-
-        # Prepare generation config
-        config = types.GenerateContentConfig(seed=params.get("seed"))
-
-        # Make the API call with additional parameters
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=model,
-            contents=contents,
-            config=config,
-        )
-
-        # Validate response structure
-        if not response or not hasattr(response, "candidates"):
-            raise InvalidResponseError("API response missing candidates")
-
-        if not response.candidates:
-            raise InvalidResponseError("API response contains no candidates")
-
-        candidate = response.candidates[0]
-
-        # Check for content policy violations
-        if hasattr(candidate, "finish_reason") and candidate.finish_reason != "STOP":
-            if candidate.finish_reason == "SAFETY":
-                raise APIError("Content was blocked due to safety policies")
-            else:
-                raise APIError(
-                    f"Generation stopped with reason: {candidate.finish_reason}"
-                )
-
-        # Extract image data
-        if not hasattr(candidate, "content") or not candidate.content:
-            raise InvalidResponseError("API response missing content")
-
-        content = candidate.content
-
-        # Look for image parts in the content
-        image_data = None
-        if hasattr(content, "parts") and content.parts is not None:
-            for part in content.parts:
-                if hasattr(part, "inline_data") and part.inline_data:
-                    if hasattr(part.inline_data, "data"):
-                        image_data = part.inline_data.data
-                        break
-
-        if image_data is None:
-            raise InvalidResponseError("No image data found in API response")
-
-        # Convert to bytes if needed
-        if isinstance(image_data, str):
-            import base64
-
-            try:
-                image_bytes = base64.b64decode(image_data)
-            except Exception as e:
-                raise InvalidResponseError(
-                    f"Failed to decode base64 image data: {e}"
-                ) from e
-        else:
-            image_bytes = bytes(image_data)
-
-        if not image_bytes:
-            raise InvalidResponseError("Image data is empty")
-
-        logger.info(f"Successfully generated image, size: {len(image_bytes)} bytes")
-        return image_bytes
-
+        interaction = await _create_interaction(api_key, **request)
+        image_bytes = _extract_media(interaction, "image")
     except Exception as exc:
-        # Classify and re-raise the exception
         classified_exc = _classify_exception(exc)
         logger.error(f"Image generation failed: {classified_exc}")
         raise classified_exc from exc
+
+    logger.info(f"Successfully generated image, size: {len(image_bytes)} bytes")
+    return image_bytes
 
 
 @retry(
@@ -242,123 +376,87 @@ async def generate_video(
     model: str = DEFAULT_VIDEO_MODEL,
     negative_prompt: Optional[str] = None,
     source_image: Optional[bytes] = None,
+    *,
+    seed: Optional[int] = None,
+    aspect_ratio: Optional[str] = None,
+    resolution: Optional[str] = None,
+    duration_seconds: Optional[int] = None,
 ) -> bytes:
     """
-    Generate a video from a text prompt using Google's Veo model.
+    Generate a video from a text prompt using a Gemini Omni video model.
 
-    This function includes comprehensive retry logic with exponential backoff
-    for handling rate limits and transient network issues. Video generation
-    is asynchronous and requires polling for completion.
+    The API renders the clip within a single request, which can take several
+    minutes. This function includes retry logic with exponential backoff for
+    handling rate limits and transient failures.
 
     Args:
         prompt: Text prompt for video generation
-        api_key: Google Generative AI API key
+        api_key: Google Gen AI API key
         model: AI model to use for video generation
         negative_prompt: Text describing what not to include
         source_image: Optional source image bytes for image-to-video
-        **params: Additional parameters for video generation
+        seed: Seed for reproducible generation
+        aspect_ratio: Aspect ratio of the video (``16:9`` or ``9:16``)
+        resolution: Output resolution (``360p``, ``720p``, ``1080p``, ``4k``)
+        duration_seconds: Clip length in whole seconds (3-15)
 
     Returns:
-        bytes: Generated video data
+        bytes: Generated MP4 video data
 
     Raises:
         QuotaExceededError: When API quota is exceeded
         InvalidResponseError: When API returns invalid response
-        NetworkError: For network-related issues
+        NetworkError: For network-related and transient server issues
         APIError: For other API errors
         ValueError: For invalid parameters
     """
-    if not prompt.strip():
-        raise ValueError("Prompt cannot be empty")
+    _validate_request(prompt, api_key)
 
-    if not api_key.strip():
-        raise ValueError("API key cannot be empty")
+    response_format: dict[str, str] = {"type": "video"}
+    if aspect_ratio:
+        response_format["aspect_ratio"] = aspect_ratio
+    if resolution:
+        response_format["resolution"] = resolution
+    if duration_seconds is not None:
+        if not (
+            VIDEO_MIN_DURATION_SECONDS <= duration_seconds <= VIDEO_MAX_DURATION_SECONDS
+        ):
+            raise ValueError(
+                f"duration_seconds must be between {VIDEO_MIN_DURATION_SECONDS} "
+                f"and {VIDEO_MAX_DURATION_SECONDS}"
+            )
+        response_format["duration"] = f"{duration_seconds}s"
+
+    request: dict[str, Any] = {
+        "model": model,
+        "input": _build_input(prompt, negative_prompt, source_image),
+        "response_format": response_format,
+        "timeout": VIDEO_MAX_WAIT_TIME,
+    }
+    if seed is not None:
+        request["generation_config"] = {"seed": seed}
+
+    # Log the generation attempt (without sensitive data)
+    logger.info(f"Generating video with model {model}, prompt length: {len(prompt)}")
 
     try:
-        # Configure the client with the API key
-        client = genai.Client(api_key=api_key)
-
-        # Log the generation attempt (without sensitive data)
-        logger.info(
-            f"Generating video with model {model}, prompt length: {len(prompt)}"
-        )
-
-        # Start video generation operation
-        if source_image:
-            # Image-to-video generation
-            from google.genai import types
-
-            image_obj = types.Image(image_bytes=source_image, mime_type="image/png")
-            operation = await asyncio.to_thread(
-                client.models.generate_videos,
-                model=model,
-                prompt=prompt.strip(),
-                image=image_obj,
-            )
-        else:
-            # Text-to-video generation
-            operation = await asyncio.to_thread(
-                client.models.generate_videos,
-                model=model,
-                prompt=prompt.strip(),
-            )
-
-        # Poll for completion
-        logger.info(f"Video generation started, operation: {operation.name}")
-
-        max_wait_time = VIDEO_MAX_WAIT_TIME
-        poll_interval = VIDEO_POLL_INTERVAL
-        start_time = time.time()
-
-        while not operation.done:
-            if time.time() - start_time > max_wait_time:
-                raise APIError(
-                    f"Video generation timed out after {max_wait_time} seconds"
-                )
-
-            logger.debug("Waiting for video generation to complete...")
-            await asyncio.sleep(poll_interval)
-
-            # Refresh operation status
-            operation = await asyncio.to_thread(client.operations.get, operation)
-
-        # Check if operation completed successfully
-        if not hasattr(operation, "response") or not operation.response:
-            raise InvalidResponseError(
-                "Video generation operation completed without response"
-            )
-
-        response = operation.response
-
-        # Extract video data
-        if not hasattr(response, "generated_videos") or not response.generated_videos:
-            raise InvalidResponseError("No videos found in generation response")
-
-        generated_video = response.generated_videos[0]
-
-        if not hasattr(generated_video, "video") or not generated_video.video:
-            raise InvalidResponseError("No video data found in response")
-
-        # Download the video file
-        video_file = generated_video.video
-        video_bytes = await asyncio.to_thread(client.files.download, file=video_file)
-
-        if not video_bytes:
-            raise InvalidResponseError("Video data is empty")
-
-        logger.info(f"Successfully generated video, size: {len(video_bytes)} bytes")
-        return video_bytes
-
+        interaction = await _create_interaction(api_key, **request)
+        video_bytes = _extract_media(interaction, "video")
     except Exception as exc:
-        # Classify and re-raise the exception
         classified_exc = _classify_exception(exc)
         logger.error(f"Video generation failed: {classified_exc}")
         raise classified_exc from exc
 
+    logger.info(f"Successfully generated video, size: {len(video_bytes)} bytes")
+    return video_bytes
+
 
 async def validate_api_key(api_key: str) -> bool:
     """
-    Validate an API key by making a simple test request.
+    Validate an API key with a free metadata request.
+
+    The key is checked by listing a single model, so validation never spends
+    generation quota.
 
     Args:
         api_key: The API key to validate
@@ -366,12 +464,15 @@ async def validate_api_key(api_key: str) -> bool:
     Returns:
         bool: True if the API key is valid, False otherwise
     """
+    if not api_key.strip():
+        return False
+
+    client = genai.Client(api_key=api_key)
     try:
-        # Try a simple generation with a minimal prompt
-        await generate_image(prompt="test", api_key=api_key, model=DEFAULT_IMAGE_MODEL)
+        await client.aio.models.list(config={"page_size": 1})
         return True
-    except (QuotaExceededError, APIError, ValueError):
-        return False
     except Exception as e:
-        logger.warning(f"Unexpected error validating API key: {e}")
+        logger.warning(f"API key validation failed: {_classify_exception(e)}")
         return False
+    finally:
+        await client.aio.aclose()

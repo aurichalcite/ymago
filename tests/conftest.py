@@ -7,7 +7,6 @@ used across multiple test modules.
 
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from rich.console import Console
@@ -26,7 +25,7 @@ def sample_auth():
 def sample_defaults():
     """Provide sample default configuration for testing."""
     return Defaults(
-        image_model="gemini-2.5-flash-image-preview",
+        image_model="gemini-nano-banana-3",
         output_path=Path("/tmp/test_output"),
     )
 
@@ -45,7 +44,7 @@ def sample_generation_job():
         seed=42,
         quality="standard",
         aspect_ratio="1:1",
-        image_model="gemini-2.5-flash-image-preview",
+        image_model="gemini-nano-banana-3",
         output_filename="test_image",
     )
 
@@ -59,7 +58,7 @@ def sample_generation_result(sample_generation_job):
         file_size_bytes=1024000,
         generation_time_seconds=2.5,
         metadata={
-            "api_model": "gemini-2.5-flash-image-preview",
+            "api_model": "gemini-nano-banana-3",
             "prompt_length": 32,
             "image_size_bytes": 1024000,
             "final_filename": "test_image.png",
@@ -84,38 +83,12 @@ def temp_directory():
 
 
 @pytest.fixture
-def mock_genai_client():
-    """Provide a mocked Google Generative AI client."""
-    mock_client = MagicMock()
-    mock_response = MagicMock()
-
-    # Set up the response structure
-    mock_candidate = MagicMock()
-    mock_candidate.finish_reason = "STOP"
-
-    mock_content = MagicMock()
-    mock_part = MagicMock()
-    mock_inline_data = MagicMock()
-    mock_inline_data.data = b"fake_image_data"
-
-    mock_part.inline_data = mock_inline_data
-    mock_content.parts = [mock_part]
-    mock_candidate.content = mock_content
-
-    mock_response.candidates = [mock_candidate]
-
-    mock_client.models.generate_content.return_value = mock_response
-
-    return mock_client
-
-
-@pytest.fixture
 def mock_toml_config():
     """Provide sample TOML configuration data."""
     return {
         "auth": {"google_api_key": "toml_api_key_67890"},
         "defaults": {
-            "image_model": "gemini-2.5-flash-image-preview",
+            "image_model": "gemini-nano-banana-3",
             "output_path": "/home/user/images",
         },
     }

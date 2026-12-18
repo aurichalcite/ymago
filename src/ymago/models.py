@@ -10,9 +10,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
-from .constants import DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL
+from .constants import (
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_VIDEO_MODEL,
+    VIDEO_MAX_DURATION_SECONDS,
+    VIDEO_MIN_DURATION_SECONDS,
+)
+
+VideoResolution = Literal["360p", "720p", "1080p", "4k"]
 
 
 class GenerationJob(BaseModel):
@@ -78,6 +92,18 @@ class GenerationJob(BaseModel):
         default="1:1",
         description="Aspect ratio for the generated media",
         pattern=r"^\d+:\d+$",
+    )
+
+    duration_seconds: Optional[int] = Field(
+        default=None,
+        description="Video clip length in seconds (model default when omitted)",
+        ge=VIDEO_MIN_DURATION_SECONDS,
+        le=VIDEO_MAX_DURATION_SECONDS,
+    )
+
+    resolution: Optional[VideoResolution] = Field(
+        default=None,
+        description="Video output resolution (model default when omitted)",
     )
 
     @field_validator("prompt")
@@ -176,8 +202,20 @@ class GenerationResult(BaseModel):
     including file paths and metadata about the generation process.
     """
 
-    local_path: Path = Field(
-        ..., description="Local filesystem path where the generated media is stored"
+    local_path: Optional[Path] = Field(
+        default=None,
+        description=(
+            "Local filesystem path where the generated media is stored "
+            "(None when the media was uploaded to cloud storage)"
+        ),
+    )
+
+    output_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "Cloud storage URL of the generated media "
+            "(None when the media was saved locally)"
+        ),
     )
 
     metadata: Dict[str, Any] = Field(
@@ -199,10 +237,23 @@ class GenerationResult(BaseModel):
 
     @field_validator("local_path")
     @classmethod
-    def validate_local_path(cls, v: Path) -> Path:
+    def validate_local_path(cls, v: Optional[Path]) -> Optional[Path]:
         """Validate that the local path is absolute."""
-        path = Path(v).resolve()
-        return path
+        if v is None:
+            return v
+        return Path(v).resolve()
+
+    @model_validator(mode="after")
+    def validate_has_location(self) -> "GenerationResult":
+        """Ensure the result says where the media was stored."""
+        if self.local_path is None and not self.output_url:
+            raise ValueError("Either local_path or output_url must be provided")
+        return self
+
+    @property
+    def location(self) -> str:
+        """Where the media was stored: the cloud URL, or else the local path."""
+        return self.output_url or str(self.local_path)
 
     def add_metadata(self, key: str, value: Any) -> None:
         """Add a metadata entry to the result."""
@@ -280,6 +331,18 @@ class GenerationRequest(BaseModel):
         pattern="^\\d+:\\d+$",
     )
 
+    duration_seconds: Optional[int] = Field(
+        default=None,
+        description="Video clip length in seconds (model default when omitted)",
+        ge=VIDEO_MIN_DURATION_SECONDS,
+        le=VIDEO_MAX_DURATION_SECONDS,
+    )
+
+    resolution: Optional[VideoResolution] = Field(
+        default=None,
+        description="Video output resolution (model default when omitted)",
+    )
+
     image_model: str = Field(
         default=DEFAULT_IMAGE_MODEL,
         description="AI model to use for image generation",
@@ -308,6 +371,8 @@ class GenerationRequest(BaseModel):
             from_image=self.from_image,
             quality=self.quality,
             aspect_ratio=self.aspect_ratio,
+            duration_seconds=self.duration_seconds,
+            resolution=self.resolution,
             image_model=self.image_model,
             video_model=self.video_model,
         )
