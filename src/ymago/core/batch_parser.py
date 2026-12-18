@@ -252,6 +252,8 @@ def _clean_row_data(row: Dict[str, Any]) -> Dict[str, Any]:
         "from_image": ["from_image", "source_image", "input_image", "image_url"],
         "quality": ["quality"],
         "aspect_ratio": ["aspect_ratio", "ratio"],
+        "duration_seconds": ["duration_seconds", "duration"],
+        "resolution": ["resolution"],
         "image_model": ["image_model", "model"],
         "video_model": ["video_model", "model"],
     }
@@ -263,12 +265,14 @@ def _clean_row_data(row: Dict[str, Any]) -> Dict[str, Any]:
                 value = str(row[alias]).strip()
 
                 # Type conversion for specific fields
-                if target_field == "seed" and value:
+                if target_field in ("seed", "duration_seconds") and value:
                     try:
                         cleaned[target_field] = int(value)
                     except ValueError as e:
-                        # Invalid seed should cause validation error
-                        raise ValueError(f"Invalid seed value: {value}") from e
+                        # Non-numeric values should cause validation error
+                        raise ValueError(
+                            f"Invalid {target_field} value: {value}"
+                        ) from e
                 elif target_field == "media_type":
                     # Ensure media_type is properly typed as Literal
                     if value not in ["image", "video"]:

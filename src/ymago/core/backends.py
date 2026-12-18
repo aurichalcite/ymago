@@ -403,7 +403,7 @@ class LocalExecutionBackend(ExecutionBackend):
             batch_result = BatchResult(
                 request_id=request.id,
                 status="success",
-                output_path=str(result.local_path),
+                output_path=result.location,
                 processing_time_seconds=processing_time,
                 file_size_bytes=result.file_size_bytes,
                 metadata=result.metadata,

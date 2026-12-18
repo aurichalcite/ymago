@@ -2,7 +2,7 @@
 # ymago: Advanced Generative AI Media Toolkit
 
 
-ymago is a powerful, asynchronous command-line interface (CLI) and Python library designed for developers and creators. It provides a sophisticated, streamlined workflow to harness Google's cutting-edge generative AI models, including Nano Banana for image synthesis and Veo for video generation.
+ymago is a powerful, asynchronous command-line interface (CLI) and Python library designed for developers and creators. It provides a sophisticated, streamlined workflow to harness Google's cutting-edge generative AI models, including Nano Banana 3 for image synthesis and Gemini Omni for video generation.
 Engineered to the highest professional standards, ymago is more than just a CLI wrapper. It's a complete toolkit for scalable, reproducible, and integrable media generation.
 ________________
 
@@ -46,7 +46,7 @@ ________________
 ## 🚀 Installation
 
 
-Ensure you have Python 3.10+ and uv installed.
+Ensure you have Python 3.11+ and uv installed.
 ### 1. Clone the repository:
 ```bash
 git clone https://github.com/aurichalcite/ymago.git
@@ -126,23 +126,55 @@ The core logic is easily importable into your own projects.
 
 ```python
 import asyncio
-from ymago.core import generate_image
-from ymago.config import settings
-```
 
-# Ensure API key is configured in the environment or a config file
-settings.load_config()
+from ymago.api import generate_image, generate_video
+from ymago.config import load_config
+
 
 async def main():
-   image_data = await generate_image(
-       prompt="A vibrant coral reef teeming with life",
-       model="gemini-nano-banana"
-   )
-   with open("coral_reef.png", "wb") as f:
-       f.write(image_data)
+    # Reads GOOGLE_API_KEY from the environment or ymago.toml
+    config = await load_config()
+    api_key = config.auth.google_api_key
+
+    image_data = await generate_image(
+        prompt="A vibrant coral reef teeming with life",
+        api_key=api_key,
+        model="gemini-nano-banana-3",  # the default
+        aspect_ratio="16:9",
+        quality="high",  # requests a 4K image
+    )
+    with open("coral_reef.png", "wb") as f:
+        f.write(image_data)
+
+    video_data = await generate_video(
+        prompt="A slow dolly shot through the same coral reef",
+        api_key=api_key,
+        model="gemini-omni-1.2-flash",  # the default
+        aspect_ratio="16:9",
+        resolution="1080p",
+        duration_seconds=8,
+    )
+    with open("coral_reef.mp4", "wb") as f:
+        f.write(video_data)
+
 
 if __name__ == "__main__":
-   asyncio.run(main())
+    asyncio.run(main())
+```
+
+#### Supported models
+
+ymago talks to Google's Gen AI **Interactions API** (`google-genai` 3.x). Any
+model served by that API can be selected with `--model` or in `ymago.toml`:
+
+| Media | Default | Alternatives |
+|-------|---------|--------------|
+| Image | `gemini-nano-banana-3` (Nano Banana 3) | `gemini-nano-banana-2.1`, `gemini-3-pro-image`, `gemini-3.1-flash-lite-image` |
+| Video | `gemini-omni-1.2-flash` (Gemini Omni) | - |
+
+Veo models were retired from the Gemini Developer API and are no longer supported.
+Videos accept `--aspect-ratio 16:9|9:16`, `--duration 3-15` (seconds) and
+`--resolution 360p|720p|1080p|4k`.
 
 ________________
 
@@ -208,7 +240,7 @@ Your webhook endpoint will receive a JSON payload:
   "file_size_bytes": 1048576,
   "timestamp": "2024-01-15T10:30:00Z",
   "metadata": {
-    "model": "gemini-nano-banana",
+    "model": "gemini-nano-banana-3",
     "prompt": "A space station",
     "storage_backend": "cloud"
   }

@@ -109,20 +109,29 @@ uv pip install -e ".[dev]"
    - Cloud destination support via `--destination` flag
    - Webhook notification support via `--webhook-url` flag
 
-2. **Generation Core** (`src/ymago/core/generation.py`)
-   - Async generation functions using aiohttp
-   - Integration with Google's generative AI models
+2. **API Layer** (`src/ymago/api.py`)
+   - Talks to Google's Gen AI **Interactions API** (`google-genai` 3.x) through
+     `client.aio.interactions.create`, natively async (no thread offloading)
+   - Images: Nano Banana models (default `gemini-nano-banana-3`); videos: Gemini
+     Omni (default `gemini-omni-1.2-flash`). Veo is retired on the Gemini API
+   - Output options go in `response_format` (`aspect_ratio`, `image_size`,
+     `resolution`, `duration`); `seed` goes in `generation_config`
+   - Errors are classified by HTTP status (`status_code` / `code` attribute);
+     the SDK's interaction error classes are private, so never import them
+
+3. **Generation Core** (`src/ymago/core/generation.py`)
+   - Orchestrates API call, storage upload, metadata and webhooks
    - Automatic retries with exponential backoff via tenacity
    - Returns GenerationResult with metadata and file size
 
-3. **Batch Processing** (`src/ymago/core/backends.py`)
+4. **Batch Processing** (`src/ymago/core/backends.py`)
    - LocalExecutionBackend for concurrent processing
    - TokenBucketRateLimiter with burst capacity (bucket_size = rate/10)
    - Atomic checkpoint writing with asyncio.Lock for race condition prevention
    - Resume functionality from partial completion
    - BatchResult model with timestamp as string (ISO format)
 
-4. **Models** (`src/ymago/models.py`)
+5. **Models** (`src/ymago/models.py`)
    - Pydantic v2 models for validation
    - GenerationJob: Core job representation
    - GenerationRequest: Batch request with optional output_filename
@@ -131,20 +140,20 @@ uv pip install -e ".[dev]"
    - WebhookPayload: Notification payload structure
    - Type-safe configuration with proper defaults
 
-5. **Configuration** (`src/ymago/config.py`)
+6. **Configuration** (`src/ymago/config.py`)
    - TOML-based configuration (`ymago.toml`)
    - Environment variable support with precedence
    - Default model and output path settings
    - Cloud storage credentials configuration
    - Webhook settings (timeout, retry attempts)
 
-6. **Cloud Storage** (`src/ymago/cloud/`)
+7. **Cloud Storage** (`src/ymago/cloud/`)
    - S3Storage: AWS S3 integration with boto3
    - GCSStorage: Google Cloud Storage with google-cloud-storage
    - R2Storage: Cloudflare R2 with boto3 S3 compatibility
    - Automatic public URL generation
 
-7. **Webhook Notifications** (`src/ymago/webhooks.py`)
+8. **Webhook Notifications** (`src/ymago/webhooks.py`)
    - Async webhook delivery with aiohttp
    - Configurable retry logic with exponential backoff
    - WebhookPayload model for structured notifications
@@ -288,7 +297,21 @@ elapsed = time.time() - start_time
 assert elapsed >= 0.9  # Should wait ~1 second
 ```
 
-5. **Mocking Config Loading**
+5. **Mocking the Gen AI SDK**
+```python
+# Patch the client class where it is used and return real SDK models, so the
+# tests break if the SDK contract changes (see tests/test_api.py)
+from google.genai.interactions import Interaction
+
+with patch("ymago.api.genai.Client") as client_class:
+    client = client_class.return_value
+    client.aio.aclose = AsyncMock()
+    client.aio.interactions.create = AsyncMock(
+        return_value=Interaction.model_validate({"status": "completed", "steps": [...]})
+    )
+```
+
+6. **Mocking Config Loading**
 ```python
 # Always mock at the import location, not the definition
 with patch('ymago.config.load_config') as mock_config:
@@ -341,6 +364,7 @@ with patch('ymago.config.load_config') as mock_config:
 ## Key Files to Know
 
 - `src/ymago/cli.py`: Main CLI entry point with Typer commands
+- `src/ymago/api.py`: Google Gen AI Interactions API integration
 - `src/ymago/core/generation.py`: Core async generation logic
 - `src/ymago/core/backends.py`: Batch processing with LocalExecutionBackend
 - `src/ymago/core/batch_parser.py`: CSV/JSON batch input parsing

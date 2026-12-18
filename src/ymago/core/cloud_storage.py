@@ -128,7 +128,7 @@ class S3StorageBackend(StorageUploader):
         # Construct full S3 key
         s3_key = (Path(self.base_path) / destination_key).as_posix()
 
-        session = aioboto3.Session(**self._get_session_kwargs())
+        session: Any = aioboto3.Session(**self._get_session_kwargs())
 
         try:
             async with session.client("s3") as s3_client:
@@ -173,7 +173,7 @@ class S3StorageBackend(StorageUploader):
         # Construct full S3 key
         s3_key = (Path(self.base_path) / destination_key).as_posix()
 
-        session = aioboto3.Session(**self._get_session_kwargs())
+        session: Any = aioboto3.Session(**self._get_session_kwargs())
 
         try:
             async with session.client("s3") as s3_client:
@@ -198,7 +198,7 @@ class S3StorageBackend(StorageUploader):
         if aioboto3 is None:
             return False
 
-        session = aioboto3.Session(**self._get_session_kwargs())
+        session: Any = aioboto3.Session(**self._get_session_kwargs())
 
         try:
             async with session.client("s3") as s3_client:
@@ -214,7 +214,7 @@ class S3StorageBackend(StorageUploader):
         if aioboto3 is None:
             return False
 
-        session = aioboto3.Session(**self._get_session_kwargs())
+        session: Any = aioboto3.Session(**self._get_session_kwargs())
 
         try:
             async with session.client("s3") as s3_client:

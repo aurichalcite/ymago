@@ -167,6 +167,19 @@ async def download_image(url: str, timeout: int = 30) -> bytes:
         raise DownloadError(error_msg) from e
 
 
+def serialize_metadata(metadata: MetadataModel) -> str:
+    """
+    Serialize metadata to the JSON document stored in sidecar files.
+
+    Args:
+        metadata: The metadata model to serialize
+
+    Returns:
+        str: Formatted JSON document
+    """
+    return metadata.model_dump_json(indent=2, exclude_none=True)
+
+
 async def write_metadata(metadata: MetadataModel, output_path: Path) -> None:
     """
     Write metadata JSON file using aiofiles.
@@ -188,7 +201,7 @@ async def write_metadata(metadata: MetadataModel, output_path: Path) -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Convert metadata to JSON with proper formatting
-        metadata_json = metadata.model_dump_json(indent=2, exclude_none=True)
+        metadata_json = serialize_metadata(metadata)
 
         # Write the file asynchronously
         async with aiofiles.open(output_path, "w", encoding="utf-8") as f:

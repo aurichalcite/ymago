@@ -6,6 +6,7 @@ workflow from job input to result output with mocked dependencies,
 including cloud storage and webhook notifications.
 """
 
+import json
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -145,7 +146,6 @@ class TestProcessGenerationJob:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
             patch("ymago.core.generation.aiofiles.os.remove") as mock_remove,
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call
@@ -162,7 +162,6 @@ class TestProcessGenerationJob:
             mock_uploader_class.return_value = mock_uploader
 
             # Mock file size and existence
-            mock_getsize.return_value = len(sample_image_bytes)
             mock_exists.return_value = True
 
             # Record start time for timing validation
@@ -236,7 +235,6 @@ class TestProcessGenerationJob:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
             patch("ymago.core.generation.aiofiles.os.remove") as mock_remove,
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock successful API call
@@ -252,7 +250,6 @@ class TestProcessGenerationJob:
             mock_uploader_class.return_value = mock_uploader
 
             # Mock file size and existence (won't be reached due to error)
-            mock_getsize.return_value = len(sample_image_bytes)
             mock_exists.return_value = True
 
             with pytest.raises(StorageError, match="Failed to save image to storage"):
@@ -293,7 +290,6 @@ class TestProcessGenerationJob:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
             patch("ymago.core.generation.aiofiles.os.remove") as mock_remove,
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock successful API call and temp file creation
@@ -307,7 +303,6 @@ class TestProcessGenerationJob:
             mock_uploader_class.return_value = mock_uploader
 
             # Mock file size and existence
-            mock_getsize.return_value = len(sample_image_bytes)
             mock_exists.return_value = True
 
             with pytest.raises(StorageError):
@@ -337,7 +332,6 @@ class TestProcessGenerationJob:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists"),
         ):
             mock_generate.return_value = sample_image_bytes
@@ -346,7 +340,6 @@ class TestProcessGenerationJob:
             mock_uploader = AsyncMock()
             mock_uploader.upload.return_value = "/output/test.png"
             mock_uploader_class.return_value = mock_uploader
-            mock_getsize.return_value = len(sample_image_bytes)
 
             await process_generation_job(sample_generation_job, sample_config)
 
@@ -374,7 +367,6 @@ class TestProcessGenerationJob:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call with large data
@@ -390,7 +382,6 @@ class TestProcessGenerationJob:
             mock_uploader_class.return_value = mock_uploader
 
             # Mock file size and existence
-            mock_getsize.return_value = len(large_image_data)
             mock_exists.return_value = True
 
             result = await process_generation_job(sample_generation_job, sample_config)
@@ -415,7 +406,6 @@ class TestGenerationWithCloudStorage:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.StorageBackendRegistry") as mock_registry,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call
@@ -431,7 +421,6 @@ class TestGenerationWithCloudStorage:
             mock_registry.create_backend.return_value = mock_backend
 
             # Mock file operations
-            mock_getsize.return_value = 1024
             mock_exists.return_value = True
 
             # Configure cloud storage settings
@@ -470,7 +459,6 @@ class TestGenerationWithCloudStorage:
             patch("ymago.core.generation._create_temp_file") as mock_create_temp,
             patch("ymago.core.generation.StorageBackendRegistry") as mock_registry,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call
@@ -486,7 +474,6 @@ class TestGenerationWithCloudStorage:
             mock_registry.create_backend.return_value = mock_backend
 
             # Mock file operations
-            mock_getsize.return_value = 1024
             mock_exists.return_value = True
 
             # Configure GCS settings
@@ -556,7 +543,6 @@ class TestGenerationWithWebhooks:
                 "ymago.core.generation.NotificationService"
             ) as mock_notification_class,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call
@@ -576,7 +562,6 @@ class TestGenerationWithWebhooks:
             mock_notification_class.return_value = mock_notification_service
 
             # Mock file operations
-            mock_getsize.return_value = 1024
             mock_exists.return_value = True
 
             # Configure webhook settings
@@ -612,7 +597,7 @@ class TestGenerationWithWebhooks:
             assert payload.job_status == "success"
             assert payload.output_url == "/output/test_image.png"
             assert payload.processing_time_seconds > 0
-            assert payload.file_size_bytes == 1024
+            assert payload.file_size_bytes == len(sample_image_bytes)
 
     @pytest.mark.asyncio
     async def test_process_generation_job_with_webhook_failure_notification(
@@ -679,7 +664,6 @@ class TestGenerationWithWebhooks:
                 "ymago.core.generation.NotificationService"
             ) as mock_notification_class,
             patch("ymago.core.generation.aiofiles.os.remove"),
-            patch("ymago.core.generation.aiofiles.os.path.getsize") as mock_getsize,
             patch("ymago.core.generation.aiofiles.os.path.exists") as mock_exists,
         ):
             # Mock API call
@@ -695,7 +679,6 @@ class TestGenerationWithWebhooks:
             mock_uploader_class.return_value = mock_uploader
 
             # Mock file operations
-            mock_getsize.return_value = 1024
             mock_exists.return_value = True
 
             result = await process_generation_job(
@@ -709,4 +692,216 @@ class TestGenerationWithWebhooks:
             mock_notification_class.assert_not_called()
 
             # Verify generation still succeeded
-            assert result.file_size_bytes == 1024
+            assert result.file_size_bytes == len(sample_image_bytes)
+
+
+class TestGenerationParameterForwarding:
+    """Test that job parameters reach the API layer."""
+
+    @staticmethod
+    async def _run(job: GenerationJob, config, api_function: str) -> AsyncMock:
+        with (
+            patch(
+                f"ymago.core.generation.{api_function}", new_callable=AsyncMock
+            ) as mock_generate,
+            patch("ymago.core.generation.LocalStorageUploader") as mock_uploader_class,
+            patch("ymago.core.generation.write_metadata", new_callable=AsyncMock),
+        ):
+            mock_generate.return_value = b"media-bytes"
+            mock_uploader_class.return_value.upload = AsyncMock(
+                return_value="/tmp/output.bin"
+            )
+
+            await process_generation_job(job, config)
+
+        return mock_generate
+
+    @pytest.mark.asyncio
+    async def test_image_job_forwards_generation_parameters(self, sample_config):
+        job = GenerationJob(
+            prompt="A red fox",
+            seed=7,
+            quality="high",
+            aspect_ratio="16:9",
+            negative_prompt="snow",
+            image_model="custom-image-model",
+        )
+
+        mock_generate = await self._run(job, sample_config, "generate_image")
+
+        mock_generate.assert_awaited_once_with(
+            prompt="A red fox",
+            api_key=sample_config.auth.google_api_key,
+            model="custom-image-model",
+            seed=7,
+            quality="high",
+            aspect_ratio="16:9",
+            negative_prompt="snow",
+            source_image=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_video_job_forwards_seed_and_supported_aspect_ratio(
+        self, sample_config
+    ):
+        job = GenerationJob(
+            prompt="A red fox running",
+            media_type="video",
+            seed=7,
+            aspect_ratio="9:16",
+            negative_prompt="snow",
+            video_model="custom-video-model",
+            duration_seconds=8,
+            resolution="1080p",
+        )
+
+        mock_generate = await self._run(job, sample_config, "generate_video")
+
+        mock_generate.assert_awaited_once_with(
+            prompt="A red fox running",
+            api_key=sample_config.auth.google_api_key,
+            model="custom-video-model",
+            negative_prompt="snow",
+            source_image=None,
+            seed=7,
+            aspect_ratio="9:16",
+            resolution="1080p",
+            duration_seconds=8,
+        )
+
+    @pytest.mark.asyncio
+    async def test_video_job_drops_unsupported_aspect_ratio(
+        self, sample_config, caplog
+    ):
+        # "1:1" is the job default, which video models cannot render.
+        job = GenerationJob(prompt="A red fox running", media_type="video")
+
+        with caplog.at_level("WARNING", logger="ymago.core.generation"):
+            mock_generate = await self._run(job, sample_config, "generate_video")
+
+        assert mock_generate.await_args_list[0].kwargs["aspect_ratio"] is None
+        assert "not supported for video" in caplog.text
+
+
+class FakeCloudUploader:
+    """In-memory stand-in for a cloud storage backend."""
+
+    def __init__(self, base_url: str = "s3://test-bucket/uploads") -> None:
+        self.base_url = base_url
+        self.files: dict[str, bytes] = {}
+        self.content_types: dict[str, str] = {}
+        self.fail_bytes_upload = False
+
+    async def upload(self, file_path: Path, destination_key: str) -> str:
+        self.files[destination_key] = file_path.read_bytes()
+        return f"{self.base_url}/{destination_key}"
+
+    async def upload_bytes(
+        self, data: bytes, destination_key: str, content_type: str
+    ) -> str:
+        if self.fail_bytes_upload:
+            raise RuntimeError("bucket is read-only")
+        self.files[destination_key] = data
+        self.content_types[destination_key] = content_type
+        return f"{self.base_url}/{destination_key}"
+
+
+class TestStorageDestinations:
+    """Test where media and metadata end up, without mocking the filesystem."""
+
+    @staticmethod
+    async def _run_cloud_job(config, uploader: FakeCloudUploader, media: bytes):
+        job = GenerationJob(prompt="A red fox", output_filename="fox")
+        with (
+            patch(
+                "ymago.core.generation.generate_image", new_callable=AsyncMock
+            ) as mock_generate,
+            patch(
+                "ymago.core.generation.StorageBackendRegistry.create_backend",
+                return_value=uploader,
+            ),
+        ):
+            mock_generate.return_value = media
+            return await process_generation_job(
+                job, config, destination_url="s3://test-bucket/uploads/"
+            )
+
+    @pytest.mark.asyncio
+    async def test_cloud_destination_reports_url_and_real_size(
+        self, sample_config, sample_image_bytes, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        uploader = FakeCloudUploader()
+
+        result = await self._run_cloud_job(sample_config, uploader, sample_image_bytes)
+
+        assert uploader.files["fox.png"] == sample_image_bytes
+        assert result.output_url == "s3://test-bucket/uploads/fox.png"
+        assert result.location == "s3://test-bucket/uploads/fox.png"
+        assert result.local_path is None
+        assert result.file_size_bytes == len(sample_image_bytes)
+
+    @pytest.mark.asyncio
+    async def test_cloud_destination_uploads_metadata_sidecar(
+        self, sample_config, sample_image_bytes, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        uploader = FakeCloudUploader()
+
+        await self._run_cloud_job(sample_config, uploader, sample_image_bytes)
+
+        sidecar = json.loads(uploader.files["fox.png.json"])
+        assert sidecar["prompt"] == "A red fox"
+        assert sidecar["generation_parameters"]["file_size_bytes"] == len(
+            sample_image_bytes
+        )
+        assert uploader.content_types["fox.png.json"] == "application/json"
+        # Nothing may be written to the working directory for cloud jobs.
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_cloud_metadata_failure_does_not_fail_the_job(
+        self, sample_config, sample_image_bytes, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        uploader = FakeCloudUploader()
+        uploader.fail_bytes_upload = True
+
+        result = await self._run_cloud_job(sample_config, uploader, sample_image_bytes)
+
+        assert result.output_url == "s3://test-bucket/uploads/fox.png"
+        assert "fox.png.json" not in uploader.files
+
+    @pytest.mark.asyncio
+    async def test_cloud_destination_skips_sidecar_when_metadata_disabled(
+        self, sample_config, sample_image_bytes, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        sample_config.defaults.enable_metadata = False
+        uploader = FakeCloudUploader()
+
+        await self._run_cloud_job(sample_config, uploader, sample_image_bytes)
+
+        assert list(uploader.files) == ["fox.png"]
+
+    @pytest.mark.asyncio
+    async def test_local_destination_writes_file_and_sidecar(
+        self, sample_config, sample_image_bytes, tmp_path
+    ):
+        sample_config.defaults.output_path = tmp_path
+        job = GenerationJob(prompt="A red fox", output_filename="fox")
+
+        with patch(
+            "ymago.core.generation.generate_image", new_callable=AsyncMock
+        ) as mock_generate:
+            mock_generate.return_value = sample_image_bytes
+            result = await process_generation_job(job, sample_config)
+
+        image_path = tmp_path / "fox.png"
+        assert image_path.read_bytes() == sample_image_bytes
+        assert result.local_path == image_path.resolve()
+        assert result.output_url is None
+        assert result.location == str(image_path.resolve())
+        assert result.file_size_bytes == len(sample_image_bytes)
+        sidecar = json.loads((tmp_path / "fox.png.json").read_text())
+        assert sidecar["prompt"] == "A red fox"

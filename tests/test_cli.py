@@ -431,9 +431,70 @@ class TestVideoGenerateCommand:
         assert "prompt" in result.stdout
         assert "--filename" in result.stdout
         assert "--from-image" in result.stdout
-        if "--duration" not in result.stdout:
-            pytest.skip("The --duration parameter is not implemented yet.")
         assert "--duration" in result.stdout
+        assert "--resolution" in result.stdout
+
+    def test_video_generate_with_duration_and_resolution(
+        self, sample_config, sample_video_result
+    ):
+        """Test that clip length and resolution reach the generation job."""
+        with (
+            patch("ymago.cli.load_config", new_callable=AsyncMock) as mock_load_config,
+            patch(
+                "ymago.cli.process_generation_job", new_callable=AsyncMock
+            ) as mock_process_job,
+        ):
+            mock_load_config.return_value = sample_config
+            mock_process_job.return_value = sample_video_result
+
+            result = self.runner.invoke(
+                app,
+                [
+                    "video",
+                    "generate",
+                    "Ocean waves",
+                    "--duration",
+                    "8",
+                    "--resolution",
+                    "1080p",
+                    "--aspect-ratio",
+                    "9:16",
+                ],
+            )
+
+            assert result.exit_code == 0
+            job_arg = mock_process_job.call_args[0][0]
+            assert job_arg.duration_seconds == 8
+            assert job_arg.resolution == "1080p"
+            assert job_arg.aspect_ratio == "9:16"
+
+    @pytest.mark.parametrize(
+        ("option", "value", "expected"),
+        [
+            ("--aspect-ratio", "1:1", "Video aspect ratio must be one of"),
+            ("--duration", "30", "Duration must be between"),
+            ("--resolution", "8k", "Resolution must be one of"),
+        ],
+    )
+    def test_video_generate_rejects_unsupported_video_options(
+        self, sample_config, option, value, expected
+    ):
+        """Test that options the video model cannot honour fail fast."""
+        with (
+            patch("ymago.cli.load_config", new_callable=AsyncMock) as mock_load_config,
+            patch(
+                "ymago.cli.process_generation_job", new_callable=AsyncMock
+            ) as mock_process_job,
+        ):
+            mock_load_config.return_value = sample_config
+
+            result = self.runner.invoke(
+                app, ["video", "generate", "Ocean waves", option, value]
+            )
+
+            assert result.exit_code == 1
+            assert expected in " ".join(result.stdout.split())
+            mock_process_job.assert_not_called()
 
     def test_video_generate_basic_success(self, sample_config, sample_video_result):
         """Test basic video generation command."""
